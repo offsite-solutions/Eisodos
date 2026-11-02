@@ -280,7 +280,7 @@ Key sections:
 ### `.params` file — input filter
 
 ```
-exclude;SESSIONID                                # don't accept from HTTP at all
+exclude;LOGINID                                  # don't accept from HTTP at all
 session;LANG                                     # store in $_SESSION
 cookie;EDITOR                                    # store as cookie
 encoded;CSID                                     # udSDecode() before applying
@@ -292,6 +292,14 @@ session;LANG;/^(HU|EN|CZ)$/i;HU;Nyelvhiba        # rules can stack
 Format: `<scope>;<NAME>;<regex>;<default>;<error_msg>`. Scopes: `exclude`, `session`, `cookie`, `permanent`, `encoded`, `cookie_encoded`, `session_encoded`, `protected`, `protected_encoded`, `input`, `skip`.
 
 The regex only checks GET/POST values; cookies are loaded without it. Validate visitor values where they are inserted with typed parameters (see Template Syntax → Typed Parameters).
+
+### `.blacklisted-params` — names a visitor can never set
+
+The framework and each module ship a `src/.blacklisted-params` file with the parameter names they set or handle internally: the `getParam()` built-ins (`seq`, `random`, `env_*`…), runtime state (`_environment`, `cgi`, `dberror`…), control keys (`savepagetodisk`, `__servicemode`…), the legacy udSCGI names and, from SQLParser, `sql*`. One name per line, a trailing `*` marks a prefix, `#` starts a comment.
+
+`ParameterHandler::init()` collects the lists of every installed `offsite-solutions/*` package (Composer `InstalledVersions`) and, before the session and the cookies are loaded, removes each matching name from `$_GET`, `$_POST`, `$_COOKIE` and `$_REQUEST`. The session is not filtered, and the cookie stays in the browser (no `Set-Cookie`). Each drop is a debug line: `Blacklisted parameter dropped: <name> (<get|post|cookie>, <package>)`, without the value.
+
+An app takes a blacklisted name from the request with an **exact-name** rule in its `.params` (any scope except `exclude` and `skip`, e.g. `input;RURL` or `permanent;NOSESSION=30`). A wildcard rule (`session;SESSION_*`) never lifts a ban. The shared `exclude` block of older apps (`SESSIONID`, `EMPTY`, `CGI`, `MAINADDRESS*`, `CRC`, `RELOAD`, `ALLOWADMIN`…) is covered by the lists; keep only app-specific excludes.
 
 **Input hardening switches** (both default `F`): `SanitizeInputParams=T` replaces `$`, `<%`, `[%`, `[#`, `[:` in visitor values with HTML entities; `DisableInputReferences=T` stores a visitor value starting with `^` as text instead of resolving it.
 

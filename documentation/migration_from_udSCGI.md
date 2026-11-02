@@ -1073,6 +1073,8 @@ The regex only checks GET/POST values. Cookies are loaded before the
 rule does not stop a forged cookie. Validate such values where you insert them,
 with a typed parameter (§8.1.1).
 
+Since Eisodos ships module blacklists (`src/.blacklisted-params`, see CLAUDE.md), the framework drops its internal names (`SESSIONID`, `CGI`, `MAINADDRESS*`, `CRC`, `RELOAD`, `ALLOWADMIN`, `sql*`…) from GET, POST and cookies before the `.params` rules run. The `exclude;` lines for them in the examples below are redundant on a current Eisodos; keep only the app-specific ones. An exact-name rule (not `exclude` or `skip`) lets the app take a blacklisted name after all.
+
 Example used by drp-v2 (`/Users/baxi/Work/drp-v2/sites/dev/drp/config/drp.params`):
 
 ```
@@ -1104,18 +1106,6 @@ language regex and drop `session;CMS*` / `session;DEBUGMODE` if you
 don't have those URL prefixes:
 
 ```
-exclude;SESSIONID
-exclude;EMPTY
-exclude;CGI
-exclude;MAINADDRESS
-exclude;LASTACTIVE
-exclude;RELOAD
-exclude;CRC
-exclude;NOSESSION
-exclude;RURL
-exclude;USID
-exclude;ALLOWADMIN
-exclude;LANGIDFILE                                # important: keep — prevents log-path override
 session;LANG
 cookie;EDITOR
 encoded;CSID
@@ -1215,8 +1205,9 @@ Identical to udSCGI:
 - `LastPostID` + `PostID` mechanism produces `RePost=T` when a POST is
   replayed (`PostID <= LastPostID`).
 
-These auto-set parameters are typically listed as `exclude;` in
-`.params` so users can't override them.
+These auto-set parameters are on the framework's blacklist
+(`src/.blacklisted-params`), so visitors can't override them; no
+`exclude;` line is needed in `.params`.
 
 ---
 

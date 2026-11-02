@@ -24,6 +24,8 @@
     private array $_params = array();            // parameter values
     private array $_cookies = array();           // permanent cookies
     private array $_skippedParams = array();     // skipped parameters
+    private array $_parameterFilters = array();  // rules of the .params file, by lowercased name
+    private array $_blacklistLog = array();      // debug lines of the dropped blacklisted parameters
     
     // Public variables
     
@@ -36,6 +38,8 @@
      */
     public function init(array $options_ = []): void {
       $this->_initParameterCollecting();
+      $this->_parseParameterFilters();
+      $this->_dropBlacklistedInput();
       
       // loading session variables
       $this->_loadSessionVariables();
@@ -426,16 +430,9 @@
     }
     
     /**
-     * Loads parameters into the parameter array by the rules defined in the .params file
-     * @param array $parameters_
-     * @return float CRC value of loaded params
-     * @noinspection MultiAssignmentUsageInspection
+     * Reads the rules of the .params file
      */
-    private function _loadInputParams(
-      array $parameters_ = array()
-    ): float {
-      $result = 0;
-      
+    private function _parseParameterFilters(): void {
       $LParamFilters2 = array();
       
       $parameterFilterLines = [];
@@ -463,8 +460,49 @@
         }
       }
       
-      $LParamFilters2 = array_change_key_case($LParamFilters2);
+      $this->_parameterFilters = array_change_key_case($LParamFilters2);
       $this->_cookies = array_change_key_case($this->_cookies);
+    }
+    
+    /**
+     * Drops the blacklisted names (.blacklisted-params of the framework and its modules) from GET, POST and cookies,
+     * before any of them gets into the parameters. An exact-name rule of the .params file, except exclude and skip, lifts the ban.
+     * The cookie stays in the browser: no Set-Cookie is sent.
+     */
+    private function _dropBlacklistedInput(): void {
+      $blacklist = Eisodos::$configLoader->loadBlacklistedParams();
+      foreach (['get' => &$_GET, 'post' => &$_POST, 'cookie' => &$_COOKIE] as $source => &$input) {
+        foreach (array_keys($input) as $name) {
+          $lowerName = strtolower((string)$name);
+          $command = array_key_exists($lowerName, $this->_parameterFilters) ? $this->_parameterFilters[$lowerName][0] : '';
+          if ($command !== '' && !in_array($command, ['exclude', 'skip'], true)) {
+            continue;
+          }
+          foreach ($blacklist as $entry => $package) {
+            if ($lowerName === $entry
+              || (str_ends_with($entry, '*') && str_starts_with($lowerName, substr($entry, 0, -1)))) {
+              unset($input[$name], $_REQUEST[$name]);
+              $this->_blacklistLog[] = 'Blacklisted parameter dropped: ' . $lowerName . ' (' . $source . ', ' . $package . ')';
+              break;
+            }
+          }
+        }
+      }
+      unset($input);
+    }
+    
+    /**
+     * Loads parameters into the parameter array by the rules defined in the .params file
+     * @param array $parameters_
+     * @return float CRC value of loaded params
+     * @noinspection MultiAssignmentUsageInspection
+     */
+    private function _loadInputParams(
+      array $parameters_ = array()
+    ): float {
+      $result = 0;
+      
+      $LParamFilters2 = $this->_parameterFilters;
       $this->_collectedParams = array_change_key_case($this->_collectedParams);
       
       // removing parameters from collected params which declared in .params
