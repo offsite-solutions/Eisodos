@@ -118,6 +118,9 @@
         }
       }
       
+      // the debug level is final here
+      Eisodos::$parameterHandler->flushBlacklistLog();
+      
       if (Eisodos::$utils->safe_array_value($cacheOptions_, 'disableHTMLCache', false)
         || Eisodos::$parameterHandler->isOn('ALWAYSNOCACHE')) {
         header('Expires: Mon, 26 Jul 1997 05:00:00 GMT');

@@ -492,6 +492,17 @@
     }
     
     /**
+     * Writes the debug lines of the dropped blacklisted parameters, once.
+     * Called after the debug level is set, so a debug level from the URL shows them too.
+     */
+    public function flushBlacklistLog(): void {
+      foreach ($this->_blacklistLog as $line) {
+        Eisodos::$logger->debug($line, $this);
+      }
+      $this->_blacklistLog = [];
+    }
+    
+    /**
      * Loads parameters into the parameter array by the rules defined in the .params file
      * @param array $parameters_
      * @return float CRC value of loaded params
