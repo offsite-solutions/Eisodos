@@ -27,12 +27,24 @@
     $configCacheProperty = new ReflectionProperty($cl, '_configCache');
     
     // a new request: the parameters as Eisodos::init() left them, nothing parsed yet
-    $newRequest = function (string $environment_) use ($cl, $paramsProperty, $configCacheProperty, $ph, $params0): void {
+    $newRequest = function (string $environment_, int $configType_ = 0) use ($cl, $paramsProperty, $configCacheProperty, $ph, $params0): void {
       $paramsProperty->setValue($ph, $params0);
       $configCacheProperty->setValue($cl, []);
       putenv('eisodos_cache_test_env');
-      $cl->init(['configType' => $cl::CONFIG_TYPE_INI, 'environment' => $environment_]);
+      $cl->init(['configType' => $configType_, 'environment' => $environment_]);
     };
+    // files changed in the last seconds are not cached (they may be in the middle of a write)
+    $settle = function (): void {
+      foreach (glob(__DIR__ . '/config/*-test_configLoader_cache.*') as $file) {
+        touch($file, time() - 10);
+      }
+      touch(__DIR__ . '/config', time() - 10);
+      clearstatcache();
+    };
+    $optional = __DIR__ . '/config/cache-optional.conf';
+    @unlink($optional);
+    putenv('EISODOS_CACHE_TEST_X=first');
+    $settle();
     
     // first uat request builds the cache
     $newRequest('uat');
@@ -54,14 +66,71 @@
     // [Env] keys are lowercased by the INI reader, as without the cache
     check('[Env] replayed', getenv('eisodos_cache_test_env') === 'from-env');
     check('dynamic section served', ($cl->importConfigSection('Other', '', false)['dynamic'] ?? '') === 'yes');
+    check('cache dir is private', (fileperms(dirname($cacheFile)) & 0077) === 0);
     
-    // a changed config file is read again
-    touch(__DIR__ . '/config/uat-test_configLoader_cache.conf', time() + 5);
+    // a config file replaced by rename (deploy, ConfigMap update, rsync) is read again
+    $main = __DIR__ . '/config/uat-test_configLoader_cache.conf';
+    copy($main, $main . '.new');
+    touch($main . '.new', time() - 5);
+    rename($main . '.new', $main);
     clearstatcache();
     $newRequest('uat');
     check('changed file invalidates the cache', !$cl->isLoadedFromCache());
+    $settle();
+    $newRequest('uat');
     $newRequest('uat');
     check('rebuilt cache is used', $cl->isLoadedFromCache());
+    
+    // a file modified just now is not cached
+    copy($main, $main . '.new');
+    rename($main . '.new', $main);
+    clearstatcache();
+    $newRequest('uat');
+    $newRequest('uat');
+    check('freshly modified file is not cached', !$cl->isLoadedFromCache());
+    $settle();
+    $newRequest('uat');
+    $newRequest('uat');
+    check('settled file is cached again', $cl->isLoadedFromCache());
+    
+    // an include that was missing is picked up once it exists
+    file_put_contents($optional, "[Config]\nOptionalValue=present\n");
+    touch($optional, time() - 10);
+    clearstatcache();
+    $newRequest('uat');
+    check('new include file invalidates the cache', !$cl->isLoadedFromCache() && $ph->getParam('OptionalValue') === 'present');
+    $newRequest('uat');
+    unlink($optional);
+    clearstatcache();
+    $newRequest('uat');
+    check('removed include file invalidates the cache', !$cl->isLoadedFromCache() && $ph->getParam('OptionalValue') === '');
+    
+    // an $env_ value is checked, so a different process environment is not served stale values
+    $settle();
+    $newRequest('uat');
+    $newRequest('uat');
+    check('env reference cached', $cl->isLoadedFromCache() && $ph->getParam('EnvRef') === 'first');
+    putenv('EISODOS_CACHE_TEST_X=second');
+    $newRequest('uat');
+    check('changed env value invalidates the cache', !$cl->isLoadedFromCache() && $ph->getParam('EnvRef') === 'second');
+    
+    // a symlink in place of the cache file is never included
+    $newRequest('uat');
+    $cacheFile = $cl->getConfigCacheFile();
+    $decoy = dirname($cacheFile) . '/decoy.php';
+    file_put_contents($decoy, '<?php return [];');
+    chmod($decoy, 0600);
+    unlink($cacheFile);
+    symlink($decoy, $cacheFile);
+    $newRequest('uat');
+    check('symlinked cache file is ignored', !$cl->isLoadedFromCache());
+    @unlink($cacheFile);
+    @unlink($decoy);
+    
+    // JSON config with nested values in a section that is never imported
+    $newRequest('uat', $cl::CONFIG_TYPE_JSON);
+    $newRequest('uat', $cl::CONFIG_TYPE_JSON);
+    check('json config cached', $cl->isLoadedFromCache() && $ph->getParam('CacheTest') === 'uat-json');
     
     // dev never caches
     $newRequest('dev');
@@ -70,8 +139,8 @@
     
     // a per-request value ($https) keeps the config out of the cache
     $newRequest('prod');
-    @unlink($cl->getConfigCacheFile());
-    $newRequest('prod');
+    file_put_contents($cl->getConfigCacheFile(), '<?php return [];');
+    chmod($cl->getConfigCacheFile(), 0600);
     $newRequest('prod');
     check('per-request variable disables the cache', !$cl->isLoadedFromCache() && !is_file($cl->getConfigCacheFile()));
     

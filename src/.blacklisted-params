@@ -45,6 +45,9 @@ debuglevels
 savepagetodisk
 savefilename
 __servicemode
+maillog
+debugtofile
+debugtourl
 permaredirect
 pageexpires
 editormode

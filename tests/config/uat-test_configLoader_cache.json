@@ -1,0 +1,12 @@
+{
+  "PreInclude": {
+    "1": "common_pre_test.json:Config"
+  },
+  "Config": {
+    "CacheTest": "uat-json"
+  },
+  "Mail": {
+    "to": ["a@example.com", "b@example.com"],
+    "empty": null
+  }
+}

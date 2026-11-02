@@ -56,7 +56,7 @@
     ".DebugErrors": "T",
     ".DebugExceptions": "T",
     ".ErrorOutput": "File,Mail",
-    ".ErrorLog": "$_applicationDir/.logs/$_applicationName-error.log",
+    ".ErrorLog": "$_applicationDir/logs/$_applicationName-error.log",
     ".ErrorMailTo": "$_applicationName@example.com",
     ".ErrorMailFrom": "$_applicationName@example.com",
     "ErrorMailSubject": "",

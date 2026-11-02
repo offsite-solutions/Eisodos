@@ -19,7 +19,7 @@
   // the visitor's request, before the framework reads it
   $_GET = ['mainaddressfoo' => 'g-evil', 'SEQ' => 'g-evil', 'sequence_id' => '42', 'rurl' => '/back',
     'lastactive' => 'x', 'CRC' => '1', 'savepagetodisk' => 'T', 'nosession' => 'T',
-    'mainaddressarr' => ['a', 'b'], 'dberror' => 'g'];
+    'mainaddressarr' => ['a', 'b'], 'dberror' => 'g', 'maillog' => '/tmp/x'];
   $_POST = ['cgi' => 'p-evil', 'keep_me' => 'ok', 'dberror' => 'p'];
   $_COOKIE = ['allowadmin' => 'c-evil', 'templateabs_x' => 'c-evil', 'editor' => 'T', 'rurl' => 'c-evil', 'nosession' => 'T'];
   $_REQUEST = array_merge($_GET, $_POST, $_COOKIE);
@@ -52,6 +52,7 @@
       $gone($_REQUEST, 'mainaddressfoo') && $gone($_REQUEST, 'cgi') && $gone($_REQUEST, 'templateabs_x'));
     check('cookie can not overwrite config', $ph->getParam('AllowAdmin') === '*', $ph->getParam('AllowAdmin'));
     check('dangerous control key dropped', $gone($_GET, 'savepagetodisk') && $ph->getParam('savepagetodisk') === '');
+    check('log file key dropped', $gone($_GET, 'maillog'));
     check('similar name kept', ($_GET['sequence_id'] ?? '') === '42' && $ph->getParam('sequence_id') === '42');
     check('unrelated params kept', $ph->getParam('keep_me') === 'ok' && ($_COOKIE['editor'] ?? '') === 'T');
     check('exact .params rule unlocks', ($_GET['rurl'] ?? '') === '/back' && $ph->getParam('rurl') === '/back');

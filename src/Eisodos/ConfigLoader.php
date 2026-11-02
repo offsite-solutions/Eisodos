@@ -32,7 +32,7 @@
      * @var array $_configCache Multidimensional array cache for faster loading [configFile][section][key]=value
      */
     private array $_configCache = [];
-    private ?array $_blacklistCache = null;   // blacklisted parameter names of the installed packages, per process
+    private ?array $_blacklistCache = null;   // blacklisted parameter names of the installed packages (read once per request)
     
     /**
      * @var string $_configCacheFile File of the loaded configuration between requests, empty = no cache (dev)
@@ -48,6 +48,16 @@
      * @var array $_envValues Values of the [Env] section, replayed with putenv() when the configuration comes from the cache
      */
     private array $_envValues = [];
+    
+    /**
+     * @var array $_configFileStats Config files looked up in this request: path => mtime:size:inode, false if missing
+     */
+    private array $_configFileStats = [];
+    
+    /**
+     * @var bool $_configCacheDirty True if a config file changed or could not be read while it was parsed
+     */
+    private bool $_configCacheDirty = false;
     
     /**
      * @var string $_environment Environment prefix for config files
@@ -137,6 +147,9 @@
       }
       
       $overwrites = array_key_exists('overwrites', $options_) ? $options_['overwrites'] : [];
+      $this->_configCache = [];
+      $this->_configFileStats = [];
+      $this->_configCacheDirty = false;
       $this->_configCacheFile = $this->_configCacheFileName($overwrites);
       $this->_loadedFromCache = $this->_configCacheFile !== '' && $this->_loadConfigCache();
       
@@ -164,7 +177,8 @@
     /**
      * Name of the configuration cache file. The configuration of fat, uat, prod, live and test environments
      * does not change while the application runs, so it is loaded once and kept between requests; dev never caches.
-     * EISODOS_CONFIG_CACHE=1 / 0 switches the cache on / off regardless of the environment.
+     * EISODOS_CONFIG_CACHE=1 / 0 switches the cache on / off regardless of the environment. The file is kept in a
+     * directory only the process user can access: EISODOS_CONFIG_CACHE_DIR, or eisodos-config-<uid> in the temp dir.
      * @param array $overwrites_ Configuration value overwrites
      * @return string Empty if the cache is off
      */
@@ -178,14 +192,76 @@
             ['fat', 'uat', 'prod', 'live', 'test']
           ) !== [];
       }
-      if (!$enabled) {
+      $uid = $enabled ? $this->_effectiveUid() : false;
+      if ($uid === false) {
         return '';
       }
       
-      return sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'eisodos-config-' . md5(implode('|', [
+      $dir = getenv('EISODOS_CONFIG_CACHE_DIR') ?: sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'eisodos-config-' . $uid;
+      if (!@is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+        clearstatcache(true, $dir);
+      }
+      // the directory must be a real one of the process user, closed to everybody else
+      if (!@is_dir($dir) || is_link($dir) || @fileowner($dir) !== $uid || (@fileperms($dir) & 0077) !== 0) {
+        return '';
+      }
+      
+      return $dir . DIRECTORY_SEPARATOR . 'config-' . md5(implode('|', [
             __DIR__, $this->_configPath, $this->_environment, Eisodos::$applicationName, Eisodos::$applicationDir,
-            $this->_configType, serialize($overwrites_)
+            $this->_configType, PHP_SAPI, $uid, serialize($overwrites_)
           ])) . '.php';
+    }
+    
+    /**
+     * Effective user id of the process
+     * @return int|false False if it can not be determined (no posix extension and no /proc)
+     */
+    private function _effectiveUid(): int|false {
+      if (function_exists('posix_geteuid')) {
+        return posix_geteuid();
+      }
+      $status = @file_get_contents('/proc/self/status');
+      if ($status !== false && preg_match('/^Uid:\s+\d+\s+(\d+)/m', $status, $match)) {
+        return (int)$match[1];
+      }
+      
+      return false;
+    }
+    
+    /**
+     * Identity of a file version: mtime, size and inode
+     * @param array|false $stat_ Result of stat() or fstat()
+     * @return string|false False if the file does not exist
+     */
+    private function _fileStamp(array|false $stat_): string|false {
+      return $stat_ === false ? false : $stat_['mtime'] . ':' . $stat_['size'] . ':' . $stat_['ino'];
+    }
+    
+    /**
+     * Identity of a directory version: mtime and inode
+     * @param string $dir_ Directory
+     * @return string|false False if the directory does not exist
+     */
+    private function _dirStamp(string $dir_): string|false {
+      $stat = @stat($dir_);
+      
+      return $stat === false ? false : $stat['mtime'] . ':' . $stat['ino'];
+    }
+    
+    /**
+     * Records the version of a config file being parsed. A file modified in the last seconds may be in the middle
+     * of a write, and a file that changes during the parse was read partly old: neither is cached.
+     * @param string $configFile_ Path of the file
+     * @param array|false $statBefore_ stat() of the file when it was opened
+     */
+    private function _recordConfigFile(string $configFile_, array|false $statBefore_): void {
+      clearstatcache(true, $configFile_);
+      $stamp = $this->_fileStamp($statBefore_);
+      if ($stamp === false || $statBefore_['mtime'] > time() - 2 || $this->_fileStamp(@stat($configFile_)) !== $stamp) {
+        $this->_configCacheDirty = true;
+      }
+      $this->_configFileStats[$configFile_] = $stamp;
     }
     
     /**
@@ -194,23 +270,31 @@
      */
     private function _loadConfigCache(): bool {
       $file = $this->_configCacheFile;
-      // only a file of this user, not writable by others, is included
-      if (!is_file($file) || fileowner($file) !== getmyuid() || (fileperms($file) & 0022) !== 0) {
+      // only a real file of the process user, closed to everybody else, is included
+      if (!@is_file($file) || is_link($file) || @fileowner($file) !== $this->_effectiveUid() || (@fileperms($file) & 0077) !== 0) {
         return false;
       }
       $cache = include $file;
-      if (!is_array($cache) || !isset($cache['files'], $cache['configCache'], $cache['params'], $cache['env'])) {
+      if (!is_array($cache) || !isset($cache['dirs'], $cache['configCache'], $cache['params'], $cache['env'], $cache['envRefs'])) {
         return false;
       }
-      foreach ($cache['files'] as $configFile => $mtime) {
-        if (@filemtime($configFile) !== $mtime) {
+      // the configuration of these environments never changes in place: a deploy, a ConfigMap update or an rsync
+      // replaces files by rename, which changes the directory, so the directories are checked, not every file
+      foreach ($cache['dirs'] as $dir => $stamp) {
+        if ($this->_dirStamp($dir) !== $stamp) {
           return false;
         }
       }
       
+      // [Env] first: $env_ values may come from it
       foreach ($cache['env'] as $key => $val) {
         putenv($key . '=' . $val);
       }
+      if ($this->_envRefsHash($cache['envRefs']) !== $cache['envRefsHash']) {
+        return false;
+      }
+      
+      $this->_envValues = $cache['env'];
       $this->_configCache = $cache['configCache'];
       $this->_activeVersionsString = $cache['activeVersions'];
       Eisodos::$parameterHandler->mergeParameterArray($cache['params']);
@@ -220,22 +304,50 @@
     }
     
     /**
+     * Hash of the process environment values the configuration refers to with $env_<name>
+     * @param array $names_ Lowercased variable names
+     * @return string
+     */
+    private function _envRefsHash(array $names_): string {
+      $values = [];
+      foreach ($names_ as $name) {
+        $values[] = Eisodos::$parameterHandler->getParam('env_' . $name);
+      }
+      
+      return md5(serialize($values));
+    }
+    
+    /**
      * Writes the loaded configuration to the cache file. A value with a per-request variable
-     * ($https, $random, $seq…, $_sessionid, $currdate) keeps the configuration out of the cache.
+     * ($https, $random, $seq…, $_sessionid, $currdate, or the same with ^), or a file that changed
+     * while it was read, keeps the configuration out of the cache.
      * @param array $paramsBefore_ Parameters before the configuration was loaded
      */
     private function _saveConfigCache(array $paramsBefore_): void {
-      $files = [];
-      foreach ($this->_configCache as $configFile => $sections) {
-        foreach ($sections as $values) {
-          foreach ($values as $value) {
-            if (preg_match('/\$(https|random|lastrandom|seq\w*|_sessionid|currdate)\b/i', $value)) {
-              return;
+      $cacheable = !$this->_configCacheDirty;
+      $envRefs = [];
+      if ($cacheable) {
+        array_walk_recursive($this->_configCache, function ($value_) use (&$cacheable, &$envRefs): void {
+          if (!is_string($value_)) {
+            return;
+          }
+          if (preg_match('/[$^](https|random|lastrandom|seq\w*|_sessionid|currdate)\b/i', $value_)) {
+            $cacheable = false;
+          }
+          if (preg_match_all('/\$env_(\w+)/i', $value_, $matches)) {
+            foreach ($matches[1] as $name) {
+              $envRefs[strtolower($name)] = true;
             }
           }
-        }
-        $files[$configFile] = @filemtime($configFile);
+        });
       }
+      if (!$cacheable) {
+        @unlink($this->_configCacheFile);
+        
+        return;
+      }
+      $envRefs = array_keys($envRefs);
+      sort($envRefs);
       
       $params = [];
       foreach (Eisodos::$parameterHandler->getParameterArray() as $key => $value) {
@@ -243,14 +355,32 @@
           $params[$key] = $value;
         }
       }
+      
+      // mtime has a one-second resolution: a directory changed in the last seconds could change again unnoticed
+      $dirs = [];
+      foreach (array_keys($this->_configFileStats) as $configFile) {
+        $dir = dirname((string)$configFile);
+        if (!array_key_exists($dir, $dirs)) {
+          $dirs[$dir] = $this->_dirStamp($dir);
+          if ($dirs[$dir] !== false && (int)explode(':', $dirs[$dir])[0] > time() - 2) {
+            @unlink($this->_configCacheFile);
+            
+            return;
+          }
+        }
+      }
+      
       $content = '<?php return ' . var_export([
-          'files' => $files,
+          'dirs' => $dirs,
           'configCache' => $this->_configCache,
           'activeVersions' => $this->_activeVersionsString,
           'env' => $this->_envValues,
+          'envRefs' => $envRefs,
+          'envRefsHash' => $this->_envRefsHash($envRefs),
           'params' => $params
         ], true) . ';' . PHP_EOL;
-      $tempFile = @tempnam(dirname($this->_configCacheFile), 'eisodos-config-');
+      // tempnam() creates the file with 0600 in the private cache directory, rename() replaces the old one atomically
+      $tempFile = @tempnam(dirname($this->_configCacheFile), 'tmp-');
       if ($tempFile === false) {
         return;
       }
@@ -258,7 +388,7 @@
         @unlink($tempFile);
       } elseif (function_exists('opcache_invalidate')) {
         // with opcache.validate_timestamps=0 the old version would be served from opcache
-        opcache_invalidate($this->_configCacheFile, true);
+        @opcache_invalidate($this->_configCacheFile, true);
       }
     }
     
@@ -332,14 +462,23 @@
       */
       if ($configFile_ === '') {
         $configFile = $this->_configPath . DIRECTORY_SEPARATOR . $this->_environment . Eisodos::$applicationName . $extension;
-      } elseif (file_exists($configFile_)) {
-        $configFile = $configFile_;
-      } elseif (file_exists($this->_configPath . DIRECTORY_SEPARATOR . $this->_environment . $configFile_)) {
-        $configFile = $this->_configPath . DIRECTORY_SEPARATOR . $this->_environment . $configFile_;
-      } elseif (file_exists($this->_configPath . DIRECTORY_SEPARATOR . $configFile_)) {
-        $configFile = $this->_configPath . DIRECTORY_SEPARATOR . $configFile_;
       } else {
-        return false;
+        $configFile = '';
+        foreach ([
+                   $configFile_,
+                   $this->_configPath . DIRECTORY_SEPARATOR . $this->_environment . $configFile_,
+                   $this->_configPath . DIRECTORY_SEPARATOR . $configFile_
+                 ] as $candidate) {
+          if (file_exists($candidate)) {
+            $configFile = $candidate;
+            break;
+          }
+          // a file created later changes which file is read: the config cache checks it
+          $this->_configFileStats[$candidate] ??= false;
+        }
+        if ($configFile === '') {
+          return false;
+        }
       }
       
       // a file is parsed once per request: every later section comes from the cache
@@ -350,6 +489,7 @@
       } elseif ($this->_configType === self::CONFIG_TYPE_INI) {
         $this->_configCache[$configFile] = [];
         $fp = fopen($configFile, 'rb');
+        $statBefore = $fp === false ? false : fstat($fp);
         while (!@feof($fp)) {
           $line = trim(@fgets($fp));
           // skipping commented or empty lines
@@ -372,6 +512,7 @@
           }
         }
         fclose($fp);
+        $this->_recordConfigFile($configFile, $statBefore);
         
         // read values from the cache
         if (array_key_exists($configFile, $this->_configCache)
@@ -381,15 +522,19 @@
         }
       } else {
         try {
+          $statBefore = @stat($configFile);
           // loads file directly into the config cache
           $this->_configCache[$configFile] = array_change_key_case(
             json_decode(file_get_contents($configFile), true, 512, JSON_THROW_ON_ERROR)
           );
+          $this->_recordConfigFile($configFile, $statBefore);
           // read section from config cache
           if (array_key_exists($section_, $this->_configCache[$configFile])) {
             $array_ = $array_ = $this->_configCache[$configFile][$section_];
           }
         } catch (Exception) {
+          // an unreadable file is not cached: it is read again on the next request
+          $this->_configCacheDirty = true;
         }
       }
       
