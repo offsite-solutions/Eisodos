@@ -2,6 +2,7 @@
   
   namespace Eisodos;
   
+  use Composer\InstalledVersions;
   use Eisodos\Abstracts\Singleton;
   use Exception;
   
@@ -385,6 +386,43 @@
       if ($parameterFilterFilename !== '') {
         $parameterFilters_ = explode("\n", file_get_contents($parameterFilterFilename));
       }
+    }
+
+    /**
+     * Collects the parameter names a visitor can not set, from the .blacklisted-params file of the framework
+     * and of every installed offsite-solutions/* package (<install path>/src/.blacklisted-params)
+     * @param array|null $packagePaths_ Package name => install path; null = installed packages from Composer
+     * @return array Lowercased entry (prefixes keep the trailing *) => package name; the first package wins
+     */
+    public function loadBlacklistedParams(?array $packagePaths_ = null): array {
+      if ($packagePaths_ === null) {
+        $packagePaths_ = [];
+        if (class_exists(InstalledVersions::class)) {
+          foreach (InstalledVersions::getInstalledPackages() as $package) {
+            if (str_starts_with($package, 'offsite-solutions/') && $package !== 'offsite-solutions/eisodos') {
+              $packagePaths_[$package] = (string)InstalledVersions::getInstallPath($package);
+            }
+          }
+        }
+      }
+
+      $files = ['offsite-solutions/eisodos' => dirname(__DIR__) . DIRECTORY_SEPARATOR . '.blacklisted-params'];
+      foreach ($packagePaths_ as $package => $path) {
+        $files[$package] ??= $path . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . '.blacklisted-params';
+      }
+
+      $blacklist = [];
+      foreach ($files as $package => $file) {
+        $lines = is_readable($file) ? file($file, FILE_IGNORE_NEW_LINES) : false;
+        foreach ($lines ?: [] as $line) {
+          $line = strtolower(trim($line));
+          if ($line !== '' && !str_starts_with($line, '#')) {
+            $blacklist[$line] ??= $package;
+          }
+        }
+      }
+
+      return $blacklist;
     }
     
     public

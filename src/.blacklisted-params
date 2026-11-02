@@ -1,0 +1,67 @@
+# Eisodos framework: parameter names a visitor can not set (GET, POST, cookie).
+# One name per line, trailing * = prefix. An exact-name rule in the app's .params lifts the ban.
+
+# getParam() built-in names (exact names: a seq* prefix would also catch e.g. sequence_id)
+seq
+seq0
+seql
+seqbit
+seqlbit
+seq2
+seq20
+seq2l
+seq2bit
+seq2lbit
+currdate
+lnbr
+_
+_sessionid
+https
+random
+lastrandom
+env_*
+
+# TemplateEngine prefixes
+template_*
+templateabs_*
+callback_*
+
+# State set at runtime
+_applicationname
+_applicationdir
+_environment
+configfiles
+appversion
+templateversionalert
+cgi
+isajaxrequest
+sessionjuststarted
+repost
+lastpostid
+lastrenderedtemplateid
+debuglevels
+
+# Control keys a request must not set
+savepagetodisk
+savefilename
+__servicemode
+permaredirect
+pageexpires
+editormode
+
+# DB connector state (shared by every connector)
+dberror
+__eisodos_extendederror
+
+# Legacy udSCGI names every app used to exclude
+sessionid
+empty
+mainaddress*
+lastactive
+nosession
+usid
+allowadmin
+langidfile
+rurl
+crc
+reload
