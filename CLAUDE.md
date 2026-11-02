@@ -273,6 +273,8 @@ Key sections:
 
 **Always PreInclude the shipped defaults.** `common_pre_{dev,test,live}.conf` (and the matching `.json` for JSON configs, kept identical by `tests/test_configLoader_commonPre.php`) lives under `vendor/offsite-solutions/eisodos/src/Eisodos/config/` and sets sensible defaults for `EnableInlineCallback`, `DebugMessages`, `ShowMissingTemplate`, `TitleString`, etc. Don't duplicate those keys in your per-app file — rely on the include.
 
+**Config cache.** In fat, uat, prod, live and test environments (a `-`-separated part of the environment name) the loaded configuration is kept between requests in `sys_get_temp_dir()/eisodos-config-<hash>.php`, served from opcache. It is checked against the config files' modification times, `[Env]` is replayed with `putenv()`, and sections imported later (`importConfigSection`) are served from it. Dev never caches. `EISODOS_CONFIG_CACHE=1|0` forces it on or off. A value with a per-request variable (`$https`, `$random`, `$seq…`, `$_sessionid`, `$currdate`) keeps the configuration out of the cache.
+
 **Variable substitution** in values: `$_applicationDir`, `$_applicationName`, `$_environment`.
 
 **Config externalization (Docker pattern).** Every greengo / ldu / duvenbeck deployment keeps `config/` outside the app repo and mounts it at runtime from `/Users/baxi/Work/_docker_images/applications/<app>/config/config/` into `/etc/app/config` inside the container (with `EISODOS_CONFIG_PATH=/etc/app/config`). drp-v2 checks `config/` in. Both are valid; choose based on whether the app ships as a Docker image with environment-specific overrides.

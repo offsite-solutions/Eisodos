@@ -35,6 +35,21 @@
     private ?array $_blacklistCache = null;   // blacklisted parameter names of the installed packages, per process
     
     /**
+     * @var string $_configCacheFile File of the loaded configuration between requests, empty = no cache (dev)
+     */
+    private string $_configCacheFile = '';
+    
+    /**
+     * @var bool $_loadedFromCache True if this request's configuration came from the cache file
+     */
+    private bool $_loadedFromCache = false;
+    
+    /**
+     * @var array $_envValues Values of the [Env] section, replayed with putenv() when the configuration comes from the cache
+     */
+    private array $_envValues = [];
+    
+    /**
      * @var string $_environment Environment prefix for config files
      */
     private string $_environment = '';
@@ -121,19 +136,146 @@
         );
       }
       
-      // loading environments
-      $this->_loadAndSetEnvironmentValues();
+      $overwrites = array_key_exists('overwrites', $options_) ? $options_['overwrites'] : [];
+      $this->_configCacheFile = $this->_configCacheFileName($overwrites);
+      $this->_loadedFromCache = $this->_configCacheFile !== '' && $this->_loadConfigCache();
       
-      // loading configuration
-      $this->_loadMainConfiguration(
-        array_key_exists('overwrites', $options_) ? $options_['overwrites'] : []
-      );
+      if (!$this->_loadedFromCache) {
+        $paramsBefore = Eisodos::$parameterHandler->getParameterArray();
+        
+        // loading environments
+        $this->_loadAndSetEnvironmentValues();
+        
+        // loading configuration
+        $this->_loadMainConfiguration($overwrites);
+        
+        if ($this->_configCacheFile !== '') {
+          $this->_saveConfigCache($paramsBefore);
+        }
+      }
       
       // reinit logger
       Eisodos::$logger->setDebugLevels(NULL);
       Eisodos::$logger->setDebugOutputs([]);
       
       Eisodos::$logger->trace('END', $this);
+    }
+    
+    /**
+     * Name of the configuration cache file. The configuration of fat, uat, prod, live and test environments
+     * does not change while the application runs, so it is loaded once and kept between requests; dev never caches.
+     * EISODOS_CONFIG_CACHE=1 / 0 switches the cache on / off regardless of the environment.
+     * @param array $overwrites_ Configuration value overwrites
+     * @return string Empty if the cache is off
+     */
+    private function _configCacheFileName(array $overwrites_): string {
+      $switch = getenv('EISODOS_CONFIG_CACHE');
+      if ($switch !== false && $switch !== '') {
+        $enabled = in_array(strtoupper($switch), ['1', 'T', 'ON', 'TRUE', 'YES', 'Y'], true);
+      } else {
+        $enabled = array_intersect(
+            explode('-', strtolower(trim($this->_environment, '-'))),
+            ['fat', 'uat', 'prod', 'live', 'test']
+          ) !== [];
+      }
+      if (!$enabled) {
+        return '';
+      }
+      
+      return sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'eisodos-config-' . md5(implode('|', [
+            __DIR__, $this->_configPath, $this->_environment, Eisodos::$applicationName, Eisodos::$applicationDir,
+            $this->_configType, serialize($overwrites_)
+          ])) . '.php';
+    }
+    
+    /**
+     * Loads the configuration from the cache file, if it is valid
+     * @return bool True if the configuration was loaded
+     */
+    private function _loadConfigCache(): bool {
+      $file = $this->_configCacheFile;
+      // only a file of this user, not writable by others, is included
+      if (!is_file($file) || fileowner($file) !== getmyuid() || (fileperms($file) & 0022) !== 0) {
+        return false;
+      }
+      $cache = include $file;
+      if (!is_array($cache) || !isset($cache['files'], $cache['configCache'], $cache['params'], $cache['env'])) {
+        return false;
+      }
+      foreach ($cache['files'] as $configFile => $mtime) {
+        if (@filemtime($configFile) !== $mtime) {
+          return false;
+        }
+      }
+      
+      foreach ($cache['env'] as $key => $val) {
+        putenv($key . '=' . $val);
+      }
+      $this->_configCache = $cache['configCache'];
+      $this->_activeVersionsString = $cache['activeVersions'];
+      Eisodos::$parameterHandler->mergeParameterArray($cache['params']);
+      Eisodos::$logger->trace('Configuration loaded from cache ' . $file, $this);
+      
+      return true;
+    }
+    
+    /**
+     * Writes the loaded configuration to the cache file. A value with a per-request variable
+     * ($https, $random, $seq…, $_sessionid, $currdate) keeps the configuration out of the cache.
+     * @param array $paramsBefore_ Parameters before the configuration was loaded
+     */
+    private function _saveConfigCache(array $paramsBefore_): void {
+      $files = [];
+      foreach ($this->_configCache as $configFile => $sections) {
+        foreach ($sections as $values) {
+          foreach ($values as $value) {
+            if (preg_match('/\$(https|random|lastrandom|seq\w*|_sessionid|currdate)\b/i', $value)) {
+              return;
+            }
+          }
+        }
+        $files[$configFile] = @filemtime($configFile);
+      }
+      
+      $params = [];
+      foreach (Eisodos::$parameterHandler->getParameterArray() as $key => $value) {
+        if (!array_key_exists($key, $paramsBefore_) || $paramsBefore_[$key] !== $value) {
+          $params[$key] = $value;
+        }
+      }
+      $content = '<?php return ' . var_export([
+          'files' => $files,
+          'configCache' => $this->_configCache,
+          'activeVersions' => $this->_activeVersionsString,
+          'env' => $this->_envValues,
+          'params' => $params
+        ], true) . ';' . PHP_EOL;
+      $tempFile = @tempnam(dirname($this->_configCacheFile), 'eisodos-config-');
+      if ($tempFile === false) {
+        return;
+      }
+      if (@file_put_contents($tempFile, $content) === false || !@chmod($tempFile, 0600) || !@rename($tempFile, $this->_configCacheFile)) {
+        @unlink($tempFile);
+      } elseif (function_exists('opcache_invalidate')) {
+        // with opcache.validate_timestamps=0 the old version would be served from opcache
+        opcache_invalidate($this->_configCacheFile, true);
+      }
+    }
+    
+    /**
+     * Name of the configuration cache file, empty if the cache is off
+     * @return string
+     */
+    public function getConfigCacheFile(): string {
+      return $this->_configCacheFile;
+    }
+    
+    /**
+     * True if this request's configuration came from the cache file
+     * @return bool
+     */
+    public function isLoadedFromCache(): bool {
+      return $this->_loadedFromCache;
     }
     
     /**
@@ -154,6 +296,7 @@
     private function _loadAndSetEnvironmentValues(): void {
       $L = array();
       $this->_readSection('Env', $L);
+      $this->_envValues = $L;
       foreach ($L as $key => $val) {
         if (!putenv($key . '=' . $val)) {
           Eisodos::$logger->debug('PutEnv failed (' . $key . '=' . $val . ')');
@@ -199,13 +342,13 @@
         return false;
       }
       
-      // check if config file already in the cache
-      if (array_key_exists($configFile, $this->_configCache)
-        && array_key_exists($section_, $this->_configCache[$configFile])) {
-        $array_ = $this->_configCache[$configFile][$section_];
-      }
-      
-      if ($this->_configType === self::CONFIG_TYPE_INI) {
+      // a file is parsed once per request: every later section comes from the cache
+      if (array_key_exists($configFile, $this->_configCache)) {
+        if (array_key_exists($section_, $this->_configCache[$configFile])) {
+          $array_ = $this->_configCache[$configFile][$section_];
+        }
+      } elseif ($this->_configType === self::CONFIG_TYPE_INI) {
+        $this->_configCache[$configFile] = [];
         $fp = fopen($configFile, 'rb');
         while (!@feof($fp)) {
           $line = trim(@fgets($fp));
