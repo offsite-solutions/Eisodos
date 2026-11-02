@@ -21,7 +21,7 @@
     'lastactive' => 'x', 'CRC' => '1', 'savepagetodisk' => 'T', 'nosession' => 'T',
     'mainaddressarr' => ['a', 'b'], 'dberror' => 'g'];
   $_POST = ['cgi' => 'p-evil', 'keep_me' => 'ok', 'dberror' => 'p'];
-  $_COOKIE = ['allowadmin' => 'c-evil', 'templateabs_x' => 'c-evil', 'editor' => 'T'];
+  $_COOKIE = ['allowadmin' => 'c-evil', 'templateabs_x' => 'c-evil', 'editor' => 'T', 'rurl' => 'c-evil', 'nosession' => 'T'];
   $_REQUEST = array_merge($_GET, $_POST, $_COOKIE);
   
   try {
@@ -56,6 +56,8 @@
     check('unrelated params kept', $ph->getParam('keep_me') === 'ok' && ($_COOKIE['editor'] ?? '') === 'T');
     check('exact .params rule unlocks', ($_GET['rurl'] ?? '') === '/back' && $ph->getParam('rurl') === '/back');
     check('permanent rule unlocks', ($_GET['nosession'] ?? '') === 'T');
+    check('request-only rule keeps the cookie banned', $gone($_COOKIE, 'rurl'));
+    check('cookie-storing rule unlocks the cookie', ($_COOKIE['nosession'] ?? '') === 'T');
     check('wildcard rule does not unlock', $gone($_GET, 'mainaddressfoo'));
     check('skip does not unlock', $gone($_GET, 'lastactive'));
     check('exclude does not unlock', $gone($_GET, 'CRC'));

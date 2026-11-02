@@ -466,7 +466,8 @@
     
     /**
      * Drops the blacklisted names (.blacklisted-params of the framework and its modules) from GET, POST and cookies,
-     * before any of them gets into the parameters. An exact-name rule of the .params file, except exclude and skip, lifts the ban.
+     * before any of them gets into the parameters. An exact-name rule of the .params file, except exclude and skip, lifts the ban
+     * for GET and POST; for a cookie only a cookie, permanent or cookie_encoded rule does.
      * The cookie stays in the browser: no Set-Cookie is sent.
      */
     private function _dropBlacklistedInput(): void {
@@ -475,7 +476,10 @@
         foreach (array_keys($input) as $name) {
           $lowerName = strtolower((string)$name);
           $command = array_key_exists($lowerName, $this->_parameterFilters) ? $this->_parameterFilters[$lowerName][0] : '';
-          if ($command !== '' && !in_array($command, ['exclude', 'skip'], true)) {
+          // a cookie is let in only by a rule that stores cookies: cookies skip the .params validation
+          if ($source === 'cookie'
+            ? in_array($command, ['cookie', 'permanent', 'cookie_encoded'], true)
+            : ($command !== '' && !in_array($command, ['exclude', 'skip'], true))) {
             continue;
           }
           foreach ($blacklist as $entry => $package) {
