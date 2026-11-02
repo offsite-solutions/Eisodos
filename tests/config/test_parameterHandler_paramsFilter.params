@@ -1,0 +1,9 @@
+# rule order matters: the first matching rule wins
+exclude;DROPME
+exclude;DROP_*
+session;WILD*
+exclude;WILDEXACT
+exclude;EXACTFIRST
+session;EXACT*
+input;NUM;/^[0-9]+$/;0
+input;A*B

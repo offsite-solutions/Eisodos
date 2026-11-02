@@ -32,6 +32,7 @@
      * @var array $_configCache Multidimensional array cache for faster loading [configFile][section][key]=value
      */
     private array $_configCache = [];
+    private ?array $_blacklistCache = null;   // blacklisted parameter names of the installed packages, per process
     
     /**
      * @var string $_environment Environment prefix for config files
@@ -395,7 +396,11 @@
      * @return array Lowercased entry (prefixes keep the trailing *) => package name; the first package wins
      */
     public function loadBlacklistedParams(?array $packagePaths_ = null): array {
-      if ($packagePaths_ === null) {
+      if ($packagePaths_ === null && $this->_blacklistCache !== null) {
+        return $this->_blacklistCache;
+      }
+      $discovered = $packagePaths_ === null;
+      if ($discovered) {
         $packagePaths_ = [];
         if (class_exists(InstalledVersions::class)) {
           foreach (InstalledVersions::getInstalledPackages() as $package) {
@@ -420,6 +425,9 @@
             $blacklist[$line] ??= $package;
           }
         }
+      }
+      if ($discovered) {
+        $this->_blacklistCache = $blacklist;
       }
 
       return $blacklist;

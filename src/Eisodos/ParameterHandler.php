@@ -25,6 +25,8 @@
     private array $_cookies = array();           // permanent cookies
     private array $_skippedParams = array();     // skipped parameters
     private array $_parameterFilters = array();  // rules of the .params file, by lowercased name
+    private array $_parameterFilterExact = array();     // exact rule name => position in the .params file
+    private array $_parameterFilterWildcards = array(); // [position, prefix, rule name] of the * rules, in file order
     private array $_blacklistLog = array();      // debug lines of the dropped blacklisted parameters
     
     // Public variables
@@ -271,7 +273,7 @@
           case '_sessionid':
             return session_id();
           case 'https':
-            return (!empty($_SERVER['HTTPS']) and $_SERVER['HTTPS'] !== 'off' or $_SERVER['SERVER_PORT'] == 443) ? 'https' : 'http';
+            return (!empty($_SERVER['HTTPS']) and $_SERVER['HTTPS'] !== 'off' or ($_SERVER['SERVER_PORT'] ?? 0) == 443) ? 'https' : 'http';
           case 'random':
             $lastrandom = '';
             for ($a = 1; $a <= 8; $a++) {
@@ -462,6 +464,37 @@
       
       $this->_parameterFilters = array_change_key_case($LParamFilters2);
       $this->_cookies = array_change_key_case($this->_cookies);
+      
+      // lookup tables: every request parameter is matched against the rules
+      $position = 0;
+      foreach ($this->_parameterFilters as $ruleName => $rule) {
+        if (str_contains($ruleName, '*')) {
+          // the first * is removed, the rest is the prefix
+          $this->_parameterFilterWildcards[] = [$position, substr_replace($ruleName, '', strpos($ruleName, '*'), 1), $ruleName];
+        } else {
+          $this->_parameterFilterExact[$ruleName] = $position;
+        }
+        $position++;
+      }
+    }
+    
+    /**
+     * Gives back the name of the .params rule of a parameter: the first matching rule in file order, exact or * prefix
+     * @param string $parameterName_ Lowercased parameter name
+     * @return string Rule name, empty if no rule matches
+     */
+    private function _matchParameterFilter(string $parameterName_): string {
+      $exactPosition = $this->_parameterFilterExact[$parameterName_] ?? PHP_INT_MAX;
+      foreach ($this->_parameterFilterWildcards as [$position, $prefix, $ruleName]) {
+        if ($position >= $exactPosition) {
+          break;
+        }
+        if (str_starts_with($parameterName_, $prefix)) {
+          return $ruleName;
+        }
+      }
+      
+      return $exactPosition === PHP_INT_MAX ? '' : $parameterName_;
     }
     
     /**
@@ -471,25 +504,43 @@
      * The cookie stays in the browser: no Set-Cookie is sent.
      */
     private function _dropBlacklistedInput(): void {
-      $blacklist = Eisodos::$configLoader->loadBlacklistedParams();
+      if ($_GET === [] && $_POST === [] && $_COOKIE === []) {
+        return;
+      }
+      // runs on every request: exact names are one hash lookup, only the few prefixes are scanned
+      $exact = [];
+      $prefixes = [];
+      foreach (Eisodos::$configLoader->loadBlacklistedParams() as $entry => $package) {
+        if (str_ends_with($entry, '*')) {
+          $prefixes[substr($entry, 0, -1)] = $package;
+        } else {
+          $exact[$entry] = $package;
+        }
+      }
       foreach (['get' => &$_GET, 'post' => &$_POST, 'cookie' => &$_COOKIE] as $source => &$input) {
         foreach (array_keys($input) as $name) {
           $lowerName = strtolower((string)$name);
-          $command = array_key_exists($lowerName, $this->_parameterFilters) ? $this->_parameterFilters[$lowerName][0] : '';
+          $package = $exact[$lowerName] ?? '';
+          if ($package === '') {
+            foreach ($prefixes as $stem => $prefixPackage) {
+              if (str_starts_with($lowerName, $stem)) {
+                $package = $prefixPackage;
+                break;
+              }
+            }
+            if ($package === '') {
+              continue;
+            }
+          }
+          $command = isset($this->_parameterFilters[$lowerName]) ? $this->_parameterFilters[$lowerName][0] : '';
           // a cookie is let in only by a rule that stores cookies: cookies skip the .params validation
           if ($source === 'cookie'
             ? in_array($command, ['cookie', 'permanent', 'cookie_encoded'], true)
             : ($command !== '' && !in_array($command, ['exclude', 'skip'], true))) {
             continue;
           }
-          foreach ($blacklist as $entry => $package) {
-            if ($lowerName === $entry
-              || (str_ends_with($entry, '*') && str_starts_with($lowerName, substr($entry, 0, -1)))) {
-              unset($input[$name], $_REQUEST[$name]);
-              $this->_blacklistLog[] = 'Blacklisted parameter dropped: ' . $lowerName . ' (' . $source . ', ' . $package . ')';
-              break;
-            }
-          }
+          unset($input[$name], $_REQUEST[$name]);
+          $this->_blacklistLog[] = 'Blacklisted parameter dropped: ' . $lowerName . ' (' . $source . ', ' . $package . ')';
         }
       }
       unset($input);
@@ -524,19 +575,8 @@
       
       if ($this->neq('COLLECTPARAMSTOFILE', '')) {
         foreach ($this->_collectedParams as $n => $v) {
-          foreach ($LParamFilters2 as $fn => $fv) // filterparam is a substring of inputparams and its marked with *
-          {
-            if (($fn === $n) ||
-              ((str_contains($fn, '*')) && (str_starts_with($n,
-                  Eisodos::$utils->replace_all($fn,
-                    '*',
-                    '',
-                    false,
-                    false
-                  ))))) {
-              unset($this->_collectedParams[$n]);
-              break;
-            }
+          if ($this->_matchParameterFilter((string)$n) !== '') {
+            unset($this->_collectedParams[$n]);
           }
         }
       }
@@ -566,52 +606,49 @@
           }
         }
         
-        foreach ($LParamFilters2 as $fn => $fv) {
-          if (($fn === $n) ||
-            ((str_contains($fn, '*'))
-              && (str_starts_with($n, Eisodos::$utils->replace_all($fn, '*', '', false, false))))) {
-            switch ($fv[0]) {
-              case 'exclude':
-                $doNotAddIt = true;
-                break;
-              case 'encoded':
-                $decodeIt = true;
-                break;
-              case 'permanent':
-              case 'cookie':
-                $cookieIt = true;
-                break;
-              case 'session':
-                $storeIt = true;
-                break;
-              case 'protected':
-                $storeIt = true;
-                $SIDCoded = true;
-                break;
-              case 'cookie_encoded':
-                $cookieIt = true;
-                $decodeIt = true;
-                break;
-              case 'session_encoded':
-                $storeIt = true;
-                $decodeIt = true;
-                break;
-              case 'protected_encoded':
-                $storeIt = true;
-                $decodeIt = true;
-                $SIDCoded = true;
-                break;
-              case 'input':
-                break; // nothing to do, just type check
-              case 'skip':
-                $this->_skippedParams[Eisodos::$utils->replace_all($fn, '*', '', false, false)] = (str_contains($fn, '*'));
-                break;
-            }
-            $parameterType = $fv[2];
-            $parameterTypeError = $fv[3];
-            $parameterTypeErrorLog = $fv[4];
-            break;
+        $fn = $this->_matchParameterFilter((string)$n);
+        if ($fn !== '') {
+          $fv = $LParamFilters2[$fn];
+          switch ($fv[0]) {
+            case 'exclude':
+              $doNotAddIt = true;
+              break;
+            case 'encoded':
+              $decodeIt = true;
+              break;
+            case 'permanent':
+            case 'cookie':
+              $cookieIt = true;
+              break;
+            case 'session':
+              $storeIt = true;
+              break;
+            case 'protected':
+              $storeIt = true;
+              $SIDCoded = true;
+              break;
+            case 'cookie_encoded':
+              $cookieIt = true;
+              $decodeIt = true;
+              break;
+            case 'session_encoded':
+              $storeIt = true;
+              $decodeIt = true;
+              break;
+            case 'protected_encoded':
+              $storeIt = true;
+              $decodeIt = true;
+              $SIDCoded = true;
+              break;
+            case 'input':
+              break; // nothing to do, just type check
+            case 'skip':
+              $this->_skippedParams[Eisodos::$utils->replace_all($fn, '*', '', false, false)] = (str_contains($fn, '*'));
+              break;
           }
+          $parameterType = $fv[2];
+          $parameterTypeError = $fv[3];
+          $parameterTypeErrorLog = $fv[4];
         }
         
         if ($doNotAddIt) {
@@ -831,7 +868,9 @@
         [
           'path' => $this->getParam('COOKIE_PATH.' . $domain, $this->getParam('COOKIE_PATH')),
           'domain' => $domain, // leading dot for compatibility or use subdomain
-          'secure' => ($this->getParam('COOKIE_SECURE.' . $domain, $this->getParam('COOKIE_SECURE', 'F')) === 'T'),
+          // empty Cookie_Secure: secure when the request came over https
+          'secure' => ($this->getParam('COOKIE_SECURE.' . $domain,
+              $this->getParam('COOKIE_SECURE', $this->getParam('https') === 'https' ? 'T' : 'F')) === 'T'),
           'httponly' => ($this->getParam('COOKIE_HTTPONLY.' . $domain, $this->getParam('COOKIE_HTTPONLY', 'F')) === 'T'),    // or false
           'samesite' => $this->getParam('COOKIE_SAMESITE.' . $domain, $this->getParam('COOKIE_SAMESITE')) // None || Lax  || Strict
         ];
