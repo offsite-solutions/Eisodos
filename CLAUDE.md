@@ -271,7 +271,7 @@ Key sections:
 
 **Secret parameters**: prefix with `-` (e.g., `-SimplePay.SecretKey`, or `setParam('-api_token', ...)` in code). A secret is readonly, and the error log, the error mail and the typed-parameter debug message show `***` instead of its value. Templates and `getParam()` use it as usual. The mark sticks when the key is set again without the dash. A dash in a request, cookie or session parameter name is not a mark. `getParameterArray()` still returns raw values.
 
-**Always PreInclude the shipped defaults.** `common_pre_{dev,test,live}.conf` lives under `vendor/offsite-solutions/eisodos/src/Eisodos/config/` and sets sensible defaults for `EnableInlineCallback`, `DebugMessages`, `ShowMissingTemplate`, `TitleString`, etc. Don't duplicate those keys in your per-app file — rely on the include.
+**Always PreInclude the shipped defaults.** `common_pre_{dev,test,live}.conf` (and the matching `.json` for JSON configs, kept identical by `tests/test_configLoader_commonPre.php`) lives under `vendor/offsite-solutions/eisodos/src/Eisodos/config/` and sets sensible defaults for `EnableInlineCallback`, `DebugMessages`, `ShowMissingTemplate`, `TitleString`, etc. Don't duplicate those keys in your per-app file — rely on the include.
 
 **Variable substitution** in values: `$_applicationDir`, `$_applicationName`, `$_environment`.
 
