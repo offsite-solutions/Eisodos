@@ -21,11 +21,6 @@ random
 lastrandom
 env_*
 
-# TemplateEngine prefixes
-template_*
-templateabs_*
-callback_*
-
 # State set at runtime
 _applicationname
 _applicationdir

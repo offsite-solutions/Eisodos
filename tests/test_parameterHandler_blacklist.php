@@ -21,7 +21,7 @@
     'lastactive' => 'x', 'CRC' => '1', 'savepagetodisk' => 'T', 'nosession' => 'T',
     'mainaddressarr' => ['a', 'b'], 'dberror' => 'g', 'maillog' => '/tmp/x'];
   $_POST = ['cgi' => 'p-evil', 'keep_me' => 'ok', 'dberror' => 'p'];
-  $_COOKIE = ['allowadmin' => 'c-evil', 'templateabs_x' => 'c-evil', 'editor' => 'T', 'rurl' => 'c-evil', 'nosession' => 'T'];
+  $_COOKIE = ['allowadmin' => 'c-evil', 'env_x' => 'c-evil', 'editor' => 'T', 'rurl' => 'c-evil', 'nosession' => 'T'];
   $_REQUEST = array_merge($_GET, $_POST, $_COOKIE);
   
   try {
@@ -47,9 +47,9 @@
     check('array value dropped', $gone($_GET, 'mainaddressarr') && $ph->getParam('mainaddressarr') === '');
     check('dropped from GET and POST', $gone($_GET, 'dberror') && $gone($_POST, 'dberror'));
     check('dropped from POST', $gone($_POST, 'cgi'));
-    check('dropped from COOKIE', $gone($_COOKIE, 'allowadmin') && $gone($_COOKIE, 'templateabs_x'));
+    check('dropped from COOKIE', $gone($_COOKIE, 'allowadmin') && $gone($_COOKIE, 'env_x'));
     check('dropped from REQUEST',
-      $gone($_REQUEST, 'mainaddressfoo') && $gone($_REQUEST, 'cgi') && $gone($_REQUEST, 'templateabs_x'));
+      $gone($_REQUEST, 'mainaddressfoo') && $gone($_REQUEST, 'cgi') && $gone($_REQUEST, 'env_x'));
     check('cookie can not overwrite config', $ph->getParam('AllowAdmin') === '*', $ph->getParam('AllowAdmin'));
     check('dangerous control key dropped', $gone($_GET, 'savepagetodisk') && $ph->getParam('savepagetodisk') === '');
     check('log file key dropped', $gone($_GET, 'maillog'));
