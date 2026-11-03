@@ -947,7 +947,7 @@ the production-grade pattern):
 [Database]
 connectMode=
 username=greengo
-password=GreenGo2018
+password=dbpassword
 connection=DEV
 characterSet=
 autoCommit=false
@@ -1263,7 +1263,8 @@ shipped READMEs:
   `password`, `host`, `port`, `dbname`, `sslmode`, `sslcert`, `sslkey`,
   `sslrootcert`, `connectTimeout`, `prefetchSize`, `persistent`,
   `namedNotation` (`:=` or `=>`), `case` (`natural|lower|upper`),
-  `stringifyFetches`, `autoCommit`, `options`, `connectSQL`.
+  `stringifyFetches`, `options`, `connectSQL`. (`autoCommit` was
+  removed: pdo_pgsql ignores it, the connection always autocommits.)
 - `Connectors/PDOSQLServer/README.md` — `driver=sqlsrv`, `DBName`,
   `server` (`host,port`), `username`, `password`, `options`,
   `connectSQL`. Recommended `connectSQL=SET ANSI_NULLS ON;SET
