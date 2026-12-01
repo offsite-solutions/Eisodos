@@ -14,6 +14,9 @@
     
     // Public variables
     
+    /** @var string Error message of the last failed sendMail() call, empty after a successful send */
+    public string $lastError = '';
+    
     // Private functions
     
     /** Writes mail log
@@ -82,6 +85,8 @@
                              string $cc_ = '',
                              string $bcc_ = '',
                              string $replyTo_ = ''): bool {
+      
+      $this->lastError = '';
       
       try {
         $mail = new PHPMailer(true);
@@ -165,6 +170,7 @@
         return true;
         
       } catch (PHPMailerException $e) {
+        $this->lastError = $e->getMessage();
         $this->writeMailLog($e);
         
         return false;
