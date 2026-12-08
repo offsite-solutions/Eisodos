@@ -1,7 +1,7 @@
 {
   "name": "offsite-solutions/eisodos",
   "description": "Page generator engine",
-  "x-last-update": "2025-09-28",
+  "x-last-update": "2026-12-08",
   "type": "library",
   "authors": [
     {
@@ -22,7 +22,7 @@
     "ext-bcmath": "*",
     "ext-json": "*",
     "psr/log": "3.0.2",
-    "phpmailer/phpmailer": "6.10.0",
+    "phpmailer/phpmailer": "^7.4",
     "ext-curl": "*"
   },
   "require-dev": {
