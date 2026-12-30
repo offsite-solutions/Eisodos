@@ -903,7 +903,7 @@ parameter name is not a mark.
 
 ### 5.3 Real-world examples
 
-**drp-v2 dev** (`/Users/baxi/Work/drp-v2/sites/dev/drp/config/dev-drp.conf`):
+**An SQL Server application, dev environment** (placeholder values):
 
 ```ini
 [Env]
@@ -915,17 +915,17 @@ parameter name is not a mark.
 1=drp.conf:DRP
 
 [Database]
-Login=sqlsrv://_svc_regisztratoradmin:Mva4FYcj@10.27.2.182:1433/regisztratoradmin?CharacterSet=UTF-8&TrustServerCertificate=1&Authentication=SqlPassword
+Login=sqlsrv://app_user:***@db.example.com:1433/app_db?CharacterSet=UTF-8&TrustServerCertificate=1&Authentication=SqlPassword
 ConnectSQL=SET ANSI_NULLS ON;SET ANSI_WARNINGS ON;SET NOCOUNT ON;
 
 [Config]
-EditorURL=https://drp2.nemzetidohany.gov.hu:457/_editor.php
-MainAddress=https://drp2.nemzetidohany.gov.hu:457/
+EditorURL=https://app.example.com/_editor.php
+MainAddress=https://app.example.com/
 ErrorOutput=Screen,File
-ErrorLog=/var/log/sites/dev-drp-error.log
+ErrorLog=/var/log/sites/dev-app-error.log
 
 [DRP]
-UploadPath=/mnt/kepfeltoltes_dev/
+UploadPath=/mnt/upload_dev/
 SAPViews=[dbo].
 ```
 
@@ -947,7 +947,7 @@ the production-grade pattern):
 [Database]
 connectMode=
 username=greengo
-password=dbpassword
+password=***
 connection=DEV
 characterSet=
 autoCommit=false
